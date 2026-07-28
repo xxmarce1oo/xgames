@@ -7,23 +7,52 @@ const CATEGORIA = "filme";
 const LIMITE_SUGESTOES = 8;
 const JANELA_BUSCA = 200;
 
-// Formato da tag: `titulo::id::popularidade` (o título pode conter "::").
+// Formato da tag: `id::titulo::votos::popularidade::ano::posterPath`.
+// Campos são posicionais; ano e posterPath podem vir vazios.
+const CAMPOS = 6;
+const BASE_POSTER = "https://image.tmdb.org/t/p/w92";
+
 function fatiar(valor: string): FilmeOpcao | null {
   const partes = valor.split("::");
 
-  if (partes.length < 2) return null;
+  if (partes.length < CAMPOS) return null;
 
-  // ponytail: popularidade é ignorada, só o id importa pra validar o palpite.
-  const id = Number(partes[partes.length - 2]);
-  const titulo = partes.slice(0, -2).join("::").trim();
+  const id = Number(partes[0]);
+  const titulo = partes[1].trim();
 
   if (!Number.isInteger(id) || !titulo) return null;
 
-  return { id, titulo };
+  const ano = partes[4].trim();
+  const poster = partes[5].trim();
+
+  return {
+    id,
+    titulo,
+    ano: ano || null,
+    posterUrl: poster ? `${BASE_POSTER}${poster}` : null,
+  };
+}
+
+// Votos ficam fora de FilmeOpcao: só `revelarFilmes` precisa deles pra ordenar.
+function votosDe(valor: string): number {
+  const votos = Number(valor.split("::")[2]);
+  return Number.isFinite(votos) ? votos : 0;
+}
+
+function comAno(filme: FilmeOpcao): string {
+  return filme.ano ? `${filme.titulo} (${filme.ano})` : filme.titulo;
 }
 
 function escaparLike(termo: string): string {
   return termo.replace(/[%_\\]/g, (caractere) => `\\${caractere}`);
+}
+
+// Espelha o unaccent() do banco para o filtro que roda aqui no JS.
+function semAcento(texto: string): string {
+  return texto
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLocaleLowerCase();
 }
 
 export async function sortearAtor(excluir: string[] = []): Promise<Ator | null> {
@@ -64,29 +93,40 @@ export async function buscarFilmes(q: string): Promise<FilmeOpcao[]> {
 
   const supabase = createAdminClient();
 
-  const { data } = await supabase
-    .from("tags")
-    .select("valor")
-    .eq("categoria", CATEGORIA)
-    .ilike("valor", `%${escaparLike(termo)}%`)
-    .limit(JANELA_BUSCA);
+  // A RPC compara com unaccent() nos dois lados (ver migrations/0003busca_filmes.sql).
+  // Se ela ainda não existir, cai no ilike simples — que erra em acento.
+  const { data: viaRpc, error: erroRpc } = await supabase.rpc("buscar_filmes", {
+    q: termo,
+  });
 
-  const alvo = termo.toLocaleLowerCase();
-  const unicos = new Map<number, string>();
+  const data = erroRpc
+    ? (
+        await supabase
+          .from("tags")
+          .select("valor")
+          .eq("categoria", CATEGORIA)
+          .ilike("valor", `%${escaparLike(termo)}%`)
+          .limit(JANELA_BUSCA)
+      ).data
+    : (viaRpc as { valor: string }[] | null);
+
+  const alvo = semAcento(termo);
+  const unicos = new Map<number, FilmeOpcao>();
 
   for (const linha of data ?? []) {
     const filme = fatiar(linha.valor as string);
 
     if (!filme) continue;
-    if (!filme.titulo.toLocaleLowerCase().includes(alvo)) continue;
+    // A RPC casa contra a linha inteira, então números de votos/ano também batem.
+    if (!semAcento(filme.titulo).includes(alvo)) continue;
     if (unicos.has(filme.id)) continue;
 
-    unicos.set(filme.id, filme.titulo);
+    unicos.set(filme.id, filme);
 
     if (unicos.size >= LIMITE_SUGESTOES) break;
   }
 
-  return [...unicos].map(([id, titulo]) => ({ id, titulo }));
+  return [...unicos.values()];
 }
 
 export async function validarFilme(
@@ -104,20 +144,21 @@ export async function validarFilme(
     .select("valor")
     .eq("entidade_id", atorId)
     .eq("categoria", CATEGORIA)
-    .like("valor", `%::${filmeId}::%`)
+    .like("valor", `${filmeId}::%`)
     .limit(1);
 
   const encontrado = data?.[0]?.valor as string | undefined;
 
   if (encontrado) {
-    return { correto: true, titulo: fatiar(encontrado)?.titulo ?? "" };
+    const filme = fatiar(encontrado);
+    return { correto: true, titulo: filme ? comAno(filme) : "" };
   }
 
   const { data: canonico } = await supabase
     .from("tags")
     .select("valor")
     .eq("categoria", CATEGORIA)
-    .like("valor", `%::${filmeId}::%`)
+    .like("valor", `${filmeId}::%`)
     .limit(1);
 
   return {
@@ -140,33 +181,16 @@ export async function revelarFilmes(
     .eq("entidade_id", atorId)
     .eq("categoria", CATEGORIA);
 
-  const filmes = (data ?? [])
-    .map((linha) => fatiar(linha.valor as string))
-    .filter((filme): filme is FilmeOpcao => filme !== null);
-
-  if (filmes.length === 0) {
-    return [];
-  }
-
-  // O sufixo `::popularidade` impede casar por igualdade, então filtramos por id.
-  const ids = new Set(filmes.map((filme) => filme.id));
-
-  const { data: elenco } = await supabase
-    .from("tags")
-    .select("valor")
-    .eq("categoria", CATEGORIA)
-    .or(filmes.map((filme) => `valor.like.%::${filme.id}::%`).join(","));
-
-  const frequencia = new Map<number, number>();
-
-  for (const linha of elenco ?? []) {
-    const filme = fatiar(linha.valor as string);
-    if (!filme || !ids.has(filme.id)) continue;
-    frequencia.set(filme.id, (frequencia.get(filme.id) ?? 0) + 1);
-  }
-
-  return filmes
-    .sort((a, b) => (frequencia.get(b.id) ?? 0) - (frequencia.get(a.id) ?? 0))
+  // Os votos já vêm na própria tag do ator: não precisa de segunda consulta.
+  return (data ?? [])
+    .map((linha) => ({
+      filme: fatiar(linha.valor as string),
+      votos: votosDe(linha.valor as string),
+    }))
+    .filter(
+      (item): item is { filme: FilmeOpcao; votos: number } => item.filme !== null,
+    )
+    .sort((a, b) => b.votos - a.votos)
     .slice(0, quantidade)
-    .map((filme) => filme.titulo);
+    .map((item) => comAno(item.filme));
 }

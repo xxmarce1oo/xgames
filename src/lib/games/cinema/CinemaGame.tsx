@@ -6,6 +6,7 @@ import {
   IconArrowRight,
   IconCheck,
   IconMovie,
+  IconPlayerTrackNext,
   IconSearch,
   IconX,
 } from "@tabler/icons-react";
@@ -184,6 +185,14 @@ export default function CinemaGame() {
     proximoAtor(lista);
   }
 
+  // Pular conta como rodada perdida: senão dava pra rolar o dado até vir um ator fácil.
+  function pular() {
+    if (!ator || enviando || carregando) return;
+    setRodadas((valor) => valor + 1);
+    setSequencia(0);
+    avancar();
+  }
+
   if (erro && !ator) {
     return (
       <p className="rounded-card border border-borda bg-superficie p-6 text-center text-base text-texto-suave">
@@ -353,15 +362,30 @@ export default function CinemaGame() {
                       <button
                         type="button"
                         onClick={() => palpitar(filme)}
-                        className="flex min-h-[56px] w-full items-center gap-3 px-3 text-left outline-none transition focus-visible:bg-superficie-alta focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-acento active:bg-superficie-alta sm:hover:bg-superficie"
+                        className="flex min-h-[56px] w-full items-center gap-3 p-2 text-left outline-none transition focus-visible:bg-superficie-alta focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-acento active:bg-superficie-alta sm:hover:bg-superficie"
                       >
-                        <IconMovie
-                          className="h-4 w-4 shrink-0 text-texto-fraco"
-                          stroke={2}
-                          aria-hidden={true}
-                        />
+                        {filme.posterUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={filme.posterUrl}
+                            alt=""
+                            loading="lazy"
+                            className="h-[60px] w-10 shrink-0 rounded border border-borda bg-vazio object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-[60px] w-10 shrink-0 items-center justify-center rounded border border-borda bg-vazio">
+                            <IconMovie
+                              className="h-4 w-4 text-texto-fraco"
+                              stroke={2}
+                              aria-hidden={true}
+                            />
+                          </div>
+                        )}
                         <span className="min-w-0 flex-1 text-base text-texto">
                           {filme.titulo}
+                          {filme.ano ? (
+                            <span className="text-texto-fraco"> ({filme.ano})</span>
+                          ) : null}
                         </span>
                       </button>
                     </li>
@@ -371,16 +395,28 @@ export default function CinemaGame() {
             ) : null}
           </div>
 
-          <div aria-live="polite" className="min-h-[20px]">
-            {errou ? (
-              <p className="font-mono text-[11px] uppercase tracking-widest text-perto">
-                não é esse — restam {TENTATIVAS_POR_ATOR - tentativas}
-              </p>
-            ) : (
-              <p className="font-mono text-[11px] uppercase tracking-widest text-texto-fraco">
-                {TENTATIVAS_POR_ATOR - tentativas} tentativas
-              </p>
-            )}
+          <div className="flex items-center justify-between gap-3">
+            <div aria-live="polite" className="min-h-[20px]">
+              {errou ? (
+                <p className="font-mono text-[11px] uppercase tracking-widest text-perto">
+                  não é esse — restam {TENTATIVAS_POR_ATOR - tentativas}
+                </p>
+              ) : (
+                <p className="font-mono text-[11px] uppercase tracking-widest text-texto-fraco">
+                  {TENTATIVAS_POR_ATOR - tentativas} tentativas
+                </p>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={pular}
+              disabled={enviando || carregando}
+              className="anel-foco -mr-1 inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded px-2 font-mono text-[11px] uppercase tracking-widest text-texto-fraco transition active:scale-95 disabled:opacity-40 sm:hover:text-texto"
+            >
+              pular
+              <IconPlayerTrackNext className="h-4 w-4" stroke={2} aria-hidden={true} />
+            </button>
           </div>
         </div>
       ) : (
