@@ -47,6 +47,21 @@ function escaparLike(termo: string): string {
   return termo.replace(/[%_\\]/g, (caractere) => `\\${caractere}`);
 }
 
+// ponytail: heurística de artigo, não tradução. Cobre o caso comum
+// ("The Batman" → "Batman"); título realmente traduzido ("Die Hard" →
+// "Duro de Matar") só sai guardando original_title no ETL.
+const ARTIGOS = ["the ", "a ", "an ", "o ", "os ", "as ", "um ", "uma "];
+
+function semArtigo(termo: string): string[] {
+  const alvo = termo.toLocaleLowerCase();
+  const artigo = ARTIGOS.find((a) => alvo.startsWith(a));
+
+  if (!artigo) return [];
+
+  const resto = termo.slice(artigo.length).trim();
+  return resto.length >= 2 ? [resto] : [];
+}
+
 // Espelha o unaccent() do banco para o filtro que roda aqui no JS.
 function semAcento(texto: string): string {
   return texto
@@ -93,35 +108,44 @@ export async function buscarFilmes(q: string): Promise<FilmeOpcao[]> {
 
   const supabase = createAdminClient();
 
-  // A RPC compara com unaccent() nos dois lados (ver migrations/0003busca_filmes.sql).
-  // Se ela ainda não existir, cai no ilike simples — que erra em acento.
-  const { data: viaRpc, error: erroRpc } = await supabase.rpc("buscar_filmes", {
-    q: termo,
-  });
-
-  const data = erroRpc
-    ? (
-        await supabase
-          .from("tags")
-          .select("valor")
-          .eq("categoria", CATEGORIA)
-          .ilike("valor", `%${escaparLike(termo)}%`)
-          .limit(JANELA_BUSCA)
-      ).data
-    : (viaRpc as { valor: string }[] | null);
-
-  const alvo = semAcento(termo);
+  // As tags guardam só o título em pt-BR: "The Batman" está gravado como
+  // "Batman". Quem digita o título original não acha nada, então tentamos
+  // também sem o artigo inicial.
+  const consultas = [termo, ...semArtigo(termo)];
   const unicos = new Map<number, FilmeOpcao>();
 
-  for (const linha of data ?? []) {
-    const filme = fatiar(linha.valor as string);
+  for (const consulta of consultas) {
+    // A RPC compara com unaccent() nos dois lados (ver migrations/0003busca_filmes.sql).
+    // Se ela ainda não existir, cai no ilike simples — que erra em acento.
+    const { data: viaRpc, error: erroRpc } = await supabase.rpc("buscar_filmes", {
+      q: consulta,
+    });
 
-    if (!filme) continue;
-    // A RPC casa contra a linha inteira, então números de votos/ano também batem.
-    if (!semAcento(filme.titulo).includes(alvo)) continue;
-    if (unicos.has(filme.id)) continue;
+    const data = erroRpc
+      ? (
+          await supabase
+            .from("tags")
+            .select("valor")
+            .eq("categoria", CATEGORIA)
+            .ilike("valor", `%${escaparLike(consulta)}%`)
+            .limit(JANELA_BUSCA)
+        ).data
+      : (viaRpc as { valor: string }[] | null);
 
-    unicos.set(filme.id, filme);
+    const alvo = semAcento(consulta);
+
+    for (const linha of data ?? []) {
+      const filme = fatiar(linha.valor as string);
+
+      if (!filme) continue;
+      // A RPC casa contra a linha inteira, então números de votos/ano também batem.
+      if (!semAcento(filme.titulo).includes(alvo)) continue;
+      if (unicos.has(filme.id)) continue;
+
+      unicos.set(filme.id, filme);
+
+      if (unicos.size >= LIMITE_SUGESTOES) break;
+    }
 
     if (unicos.size >= LIMITE_SUGESTOES) break;
   }
@@ -167,6 +191,59 @@ export async function validarFilme(
       ? (fatiar(canonico[0].valor as string)?.titulo ?? "")
       : "",
   };
+}
+
+// O jogador avisa que o filme recusado é sim do ator (buraco no ETL).
+// Só aceita se o palpite realmente não bate hoje: senão o relatório enche de ruído.
+export async function reportarFilme(
+  atorId: string,
+  filme: FilmeOpcao,
+): Promise<boolean> {
+  if (!Number.isInteger(filme.id)) return false;
+
+  const supabase = createAdminClient();
+
+  const { data: jaExiste } = await supabase
+    .from("tags")
+    .select("valor")
+    .eq("entidade_id", atorId)
+    .eq("categoria", CATEGORIA)
+    .like("valor", `${filme.id}::%`)
+    .limit(1);
+
+  if (jaExiste?.length) return false;
+
+  const { error } = await supabase.from("reports").insert({
+    jogo_id: "cinema",
+    entidade_id: atorId,
+    motivo: "recusado",
+    filme_id: filme.id,
+    filme_titulo: comAno(filme),
+  });
+
+  return !error;
+}
+
+// O filme nem aparece na busca: não há id, só o texto que o jogador digitou.
+export async function reportarAusente(
+  atorId: string,
+  texto: string,
+): Promise<boolean> {
+  const titulo = texto.trim().slice(0, 120);
+
+  if (titulo.length < 2) return false;
+
+  const supabase = createAdminClient();
+
+  const { error } = await supabase.from("reports").insert({
+    jogo_id: "cinema",
+    entidade_id: atorId,
+    motivo: "ausente",
+    filme_id: null,
+    filme_titulo: titulo,
+  });
+
+  return !error;
 }
 
 export async function revelarFilmes(

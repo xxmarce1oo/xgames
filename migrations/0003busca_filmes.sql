@@ -11,11 +11,18 @@ stable
 security definer
 set search_path = public, extensions
 as $$
-  select distinct t.valor
-  from tags t
-  where t.categoria = 'filme'
-    and unaccent(t.valor) ilike unaccent('%' || q || '%')
-  limit 30;
+  -- Ordena por votos ANTES de cortar: sem isso o limite decapita os filmes
+  -- mais conhecidos (ex.: "vinganca" casa 48 linhas e "V de Vingança" ficava de fora).
+  -- O distinct roda no passo de fora porque "select distinct" exige que a
+  -- expressao do order by esteja na lista de selecao, e ela nao pode entrar aqui.
+  select f.valor from (
+    select distinct t.valor, (split_part(t.valor, '::', 3))::int as votos
+    from tags t
+    where t.categoria = 'filme'
+      and unaccent(t.valor) ilike unaccent('%' || q || '%')
+    order by votos desc nulls last
+    limit 60
+  ) f;
 $$;
 
 revoke all on function public.buscar_filmes(text) from public;

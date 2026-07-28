@@ -5,12 +5,20 @@ import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
   IconArrowRight,
   IconCheck,
+  IconFlag,
   IconMovie,
   IconPlayerTrackNext,
   IconSearch,
   IconX,
 } from "@tabler/icons-react";
-import { buscarFilmes, revelarFilmes, sortearAtor, validarFilme } from "./engine";
+import {
+  buscarFilmes,
+  reportarAusente,
+  reportarFilme,
+  revelarFilmes,
+  sortearAtor,
+  validarFilme,
+} from "./engine";
 import {
   CHAVE_RECORDE,
   TENTATIVAS_POR_ATOR,
@@ -59,6 +67,11 @@ export default function CinemaGame() {
   const [sequencia, setSequencia] = useState(0);
   const [recorde, setRecorde] = useState(0);
 
+  const [recusado, setRecusado] = useState<FilmeOpcao | null>(null);
+  const [reportado, setReportado] = useState(false);
+  const [reportando, setReportando] = useState(false);
+  const [ausenteEnviado, setAusenteEnviado] = useState(false);
+
   const [termo, setTermo] = useState("");
   const [resultados, setResultados] = useState<FilmeOpcao[]>([]);
   const [buscando, setBuscando] = useState(false);
@@ -85,6 +98,8 @@ export default function CinemaGame() {
       setAcertoTitulo(null);
       setRevelados([]);
       setErrou(false);
+      setRecusado(null);
+      setReportado(false);
       setTermo("");
       setResultados([]);
     } catch {
@@ -101,6 +116,9 @@ export default function CinemaGame() {
 
   useEffect(() => {
     const consulta = termo.trim();
+
+    // Cada busca nova pode ter outra falta pra reportar.
+    setAusenteEnviado(false);
 
     if (consulta.length < 2) {
       setResultados([]);
@@ -162,6 +180,8 @@ export default function CinemaGame() {
       const usadas = tentativas + 1;
       setTentativas(usadas);
       setErrou(true);
+      setRecusado(filme);
+      setReportado(false);
       setTermo("");
       setResultados([]);
 
@@ -183,6 +203,36 @@ export default function CinemaGame() {
     const lista = [...jogados, ator.atorId];
     setJogados(lista);
     proximoAtor(lista);
+  }
+
+  async function reportarFalta() {
+    if (!ator || reportando) return;
+
+    const texto = termo.trim();
+    if (texto.length < 2) return;
+
+    setReportando(true);
+
+    try {
+      await reportarAusente(ator.atorId, texto);
+    } finally {
+      setAusenteEnviado(true);
+      setReportando(false);
+    }
+  }
+
+  async function reportar() {
+    if (!ator || !recusado || reportando) return;
+
+    setReportando(true);
+
+    try {
+      await reportarFilme(ator.atorId, recusado);
+    } finally {
+      // Some o botão de qualquer jeito: insistir no report não ajuda o jogador.
+      setReportado(true);
+      setReportando(false);
+    }
   }
 
   // Pular conta como rodada perdida: senão dava pra rolar o dado até vir um ator fácil.
@@ -353,8 +403,25 @@ export default function CinemaGame() {
                     buscando
                   </li>
                 ) : resultados.length === 0 ? (
-                  <li className="px-4 py-3 text-sm text-texto-suave">
-                    Nenhum filme encontrado.
+                  <li className="px-4 py-3">
+                    <p className="text-sm text-texto-suave">Nenhum filme encontrado.</p>
+                    {ator ? (
+                      ausenteEnviado ? (
+                        <p className="mt-2 font-mono text-[11px] uppercase tracking-widest text-texto-fraco">
+                          obrigado — vamos verificar
+                        </p>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={reportarFalta}
+                          disabled={reportando}
+                          className="anel-foco mt-1 inline-flex min-h-[44px] items-center gap-1.5 rounded text-left font-mono text-[11px] uppercase tracking-widest text-texto-fraco underline decoration-borda-forte underline-offset-4 transition active:scale-95 disabled:opacity-40 sm:hover:text-texto"
+                        >
+                          <IconFlag className="h-4 w-4 shrink-0" stroke={2} aria-hidden={true} />
+                          faltou &ldquo;{termo.trim()}&rdquo;?
+                        </button>
+                      )
+                    ) : null}
                   </li>
                 ) : (
                   resultados.map((filme) => (
@@ -418,6 +485,26 @@ export default function CinemaGame() {
               <IconPlayerTrackNext className="h-4 w-4" stroke={2} aria-hidden={true} />
             </button>
           </div>
+
+          {recusado && ator ? (
+            <div aria-live="polite">
+              {reportado ? (
+                <p className="font-mono text-[11px] uppercase tracking-widest text-texto-fraco">
+                  obrigado — vamos verificar
+                </p>
+              ) : (
+                <button
+                  type="button"
+                  onClick={reportar}
+                  disabled={reportando}
+                  className="anel-foco inline-flex min-h-[44px] items-center gap-1.5 rounded text-left font-mono text-[11px] uppercase tracking-widest text-texto-fraco underline decoration-borda-forte underline-offset-4 transition active:scale-95 disabled:opacity-40 sm:hover:text-texto"
+                >
+                  <IconFlag className="h-4 w-4 shrink-0" stroke={2} aria-hidden={true} />
+                  {recusado.titulo} é de {ator.nome}?
+                </button>
+              )}
+            </div>
+          ) : null}
         </div>
       ) : (
         <div className="space-y-3" aria-live="polite">
