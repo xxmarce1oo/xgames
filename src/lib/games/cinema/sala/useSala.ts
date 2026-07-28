@@ -35,9 +35,9 @@ export function useSala(codigo: string) {
   const supabase = useRef(createClient()).current;
   const [estado, setEstado] = useState<Estado>(INICIAL);
 
-  // O id da sala guia as inscrições do Realtime; guardo em ref pra não
-  // recriar o canal a cada recarga de estado.
-  const salaIdRef = useRef<string | null>(null);
+  // O canal do Realtime chama sempre a versão mais recente de `recarregar`
+  // sem precisar dela nas deps do efeito (o que recriaria o canal à toa).
+  const recarregarRef = useRef<() => void>(() => {});
 
   const recarregar = useCallback(async () => {
     const { data: sala, error } = await supabase
@@ -54,8 +54,6 @@ export function useSala(codigo: string) {
       }));
       return;
     }
-
-    salaIdRef.current = sala.id;
 
     const jogadorId =
       typeof window === "undefined"
@@ -105,6 +103,8 @@ export function useSala(codigo: string) {
     });
   }, [codigo, supabase]);
 
+  recarregarRef.current = recarregar;
+
   useEffect(() => {
     recarregar();
   }, [recarregar]);
@@ -112,16 +112,23 @@ export function useSala(codigo: string) {
   // Realtime: qualquer evento nas 3 tabelas relê o estado do banco.
   // ponytail: recarga inteira em vez de patch incremental — é 1 query barata
   // e elimina divergência entre cliente e servidor.
+  //
+  // O canal depende SÓ do id da sala. Se `recarregar` entrasse nas deps, o
+  // efeito recriaria o canal a cada atualização de estado e os eventos que
+  // caíssem na janela entre removeChannel e subscribe seriam perdidos —
+  // era assim que o pulo do outro jogador sumia.
   useEffect(() => {
-    const salaId = salaIdRef.current;
+    const salaId = estado.sala?.id;
     if (!salaId) return;
+
+    const aoMudar = () => recarregarRef.current();
 
     const canal = supabase
       .channel(`sala:${salaId}`)
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "salas", filter: `id=eq.${salaId}` },
-        recarregar,
+        aoMudar,
       )
       .on(
         "postgres_changes",
@@ -131,7 +138,7 @@ export function useSala(codigo: string) {
           table: "sala_jogadores",
           filter: `sala_id=eq.${salaId}`,
         },
-        recarregar,
+        aoMudar,
       )
       .on(
         "postgres_changes",
@@ -141,14 +148,14 @@ export function useSala(codigo: string) {
           table: "sala_rodadas",
           filter: `sala_id=eq.${salaId}`,
         },
-        recarregar,
+        aoMudar,
       )
       .subscribe();
 
     return () => {
       supabase.removeChannel(canal);
     };
-  }, [estado.sala?.id, recarregar, supabase]);
+  }, [estado.sala?.id, supabase]);
 
   // Heartbeat: o servidor considera inativo após 15s.
   useEffect(() => {
@@ -167,17 +174,21 @@ export function useSala(codigo: string) {
   // reassume como fonte da verdade.
   useEffect(() => {
     function aoVoltar() {
-      if (document.visibilityState === "visible") recarregar();
+      if (document.visibilityState === "visible") recarregarRef.current();
+    }
+
+    function aoReconectar() {
+      recarregarRef.current();
     }
 
     document.addEventListener("visibilitychange", aoVoltar);
-    window.addEventListener("online", recarregar);
+    window.addEventListener("online", aoReconectar);
 
     return () => {
       document.removeEventListener("visibilitychange", aoVoltar);
-      window.removeEventListener("online", recarregar);
+      window.removeEventListener("online", aoReconectar);
     };
-  }, [recarregar]);
+  }, []);
 
   return { ...estado, recarregar, supabase };
 }
