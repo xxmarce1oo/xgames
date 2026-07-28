@@ -1,12 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
   IconArrowRight,
   IconCheck,
+  IconChevronRight,
   IconFlag,
   IconMovie,
+  IconUsers,
   IconPlayerTrackNext,
   IconSearch,
   IconX,
@@ -274,12 +277,39 @@ export default function CinemaGame() {
         >
           Recomeçar
         </button>
+        <Link
+          href="/cinema/sala"
+          className="anel-foco inline-flex min-h-[48px] items-center gap-2 rounded-card border border-borda-forte px-5 font-display text-base font-bold uppercase tracking-tight text-texto transition duration-150 active:scale-95 sm:hover:bg-superficie-alta"
+        >
+          <IconUsers className="h-5 w-5" stroke={2} aria-hidden={true} />
+          Jogar com amigos
+        </Link>
       </div>
     );
   }
 
   return (
     <div className="space-y-5 lg:mx-auto lg:max-w-2xl">
+      <Link
+        href="/cinema/sala"
+        className="anel-foco flex min-h-[52px] items-center gap-3 rounded-card border border-borda-forte bg-superficie px-4 transition active:scale-[0.99] sm:hover:bg-superficie-alta"
+      >
+        <IconUsers className="h-5 w-5 shrink-0 text-acento" stroke={2} aria-hidden={true} />
+        <span className="min-w-0 flex-1">
+          <span className="block font-display text-base font-bold uppercase tracking-tight text-texto">
+            Jogar com amigos
+          </span>
+          <span className="block text-sm leading-snug text-texto-suave">
+            Quem citar o filme primeiro leva o ponto.
+          </span>
+        </span>
+        <IconChevronRight
+          className="h-5 w-5 shrink-0 text-texto-fraco"
+          stroke={2}
+          aria-hidden={true}
+        />
+      </Link>
+
       <div className="flex items-center justify-between gap-4 border-b border-borda pb-3">
         <div className="flex items-baseline gap-2">
           <span className="font-mono text-[11px] uppercase tracking-widest text-texto-fraco">
